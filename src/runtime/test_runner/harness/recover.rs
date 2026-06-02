@@ -10,9 +10,13 @@ use core::cell::Cell;
 
 #[cfg(windows)]
 type Context = bun_sys::windows::CONTEXT;
-#[cfg(all(target_os = "linux", target_env = "musl"))]
-type Context = musl::jmp_buf;
-#[cfg(not(any(windows, all(target_os = "linux", target_env = "musl"))))]
+#[cfg(any(target_os = "android", all(target_os = "linux", target_env = "musl")))]
+type Context = setjmp::jmp_buf;
+#[cfg(not(any(
+    windows,
+    target_os = "android",
+    all(target_os = "linux", target_env = "musl")
+)))]
 type Context = libc::ucontext_t; // TODO(port): std.c.ucontext_t — confirm libc crate vs bun_sys::c
 
 thread_local! {
@@ -104,23 +108,41 @@ unsafe extern "system" {
 }
 
 // darwin, bsd, gnu linux
-#[cfg(not(any(windows, all(target_os = "linux", target_env = "musl"))))]
+#[cfg(not(any(
+    windows,
+    target_os = "android",
+    all(target_os = "linux", target_env = "musl")
+)))]
 unsafe extern "C" {
     pub fn setcontext(ucp: *const libc::ucontext_t) -> !;
 }
 
-// linux musl
-#[cfg(all(target_os = "linux", target_env = "musl"))]
-mod musl {
+// linux musl and Android bionic
+#[cfg(any(target_os = "android", all(target_os = "linux", target_env = "musl")))]
+mod setjmp {
     use core::ffi::c_int;
-    // TODO(port): Zig used @cImport(@cInclude("setjmp.h")).jmp_buf — confirm
-    // exact musl jmp_buf size/align per target arch. This is a
-    // STACK VALUE (`var ctx = std.mem.zeroes(Context); setjmp(&ctx)`), not an
-    // opaque handle, so it must reserve real storage — a ZST would let setjmp
-    // scribble past the allocation. 32×u64 over-reserves vs every musl arch.
+
+    #[cfg(all(target_os = "android", target_arch = "arm"))]
+    const JMP_BUF_WORDS: usize = 64;
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    const JMP_BUF_WORDS: usize = 32;
+    #[cfg(all(target_os = "android", target_arch = "riscv64"))]
+    const JMP_BUF_WORDS: usize = 64;
+    #[cfg(all(target_os = "android", target_arch = "x86"))]
+    const JMP_BUF_WORDS: usize = 10;
+    #[cfg(all(target_os = "android", target_arch = "x86_64"))]
+    const JMP_BUF_WORDS: usize = 11;
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    const JMP_BUF_WORDS: usize = 32;
+
+    // TODO(port): Zig used @cImport(@cInclude("setjmp.h")).jmp_buf. This is a
+    // stack value (`var ctx = std.mem.zeroes(Context); setjmp(&ctx)`), not an
+    // opaque handle, so it must reserve real storage. Android sizes mirror
+    // NDK r27d's setjmp.h _JBLEN table; musl keeps the previous over-reserved
+    // 32-word storage.
     #[repr(C, align(16))]
     pub(super) struct jmp_buf {
-        _buf: [u64; 32],
+        _buf: [libc::c_long; JMP_BUF_WORDS],
     }
     unsafe extern "C" {
         pub(super) fn setjmp(env: *mut jmp_buf) -> c_int;
@@ -136,12 +158,16 @@ unsafe fn get_context(ctx: *mut Context) {
         // SAFETY: ctx is a valid, writable, properly-aligned CONTEXT (caller contract).
         unsafe { bun_sys::windows::ntdll_context::RtlCaptureContext(ctx) };
     }
-    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    #[cfg(any(target_os = "android", all(target_os = "linux", target_env = "musl")))]
     {
         // SAFETY: ctx is a valid, writable, properly-aligned jmp_buf (caller contract).
-        let _ = unsafe { musl::setjmp(ctx) };
+        let _ = unsafe { setjmp::setjmp(ctx) };
     }
-    #[cfg(not(any(windows, all(target_os = "linux", target_env = "musl"))))]
+    #[cfg(not(any(
+        windows,
+        target_os = "android",
+        all(target_os = "linux", target_env = "musl")
+    )))]
     {
         // Zig called std.debug.getContext(ctx) which wraps getcontext(3).
         // The `libc` crate omits the binding on Darwin and the BSDs; declare
@@ -160,13 +186,17 @@ unsafe fn set_context(ctx: *const Context) -> ! {
         // this thread; the captured frame is still live (caller contract).
         unsafe { RtlRestoreContext(ctx, core::ptr::null()) };
     }
-    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    #[cfg(any(target_os = "android", all(target_os = "linux", target_env = "musl")))]
     {
         // SAFETY: ctx points to a jmp_buf previously filled by setjmp on this
         // thread; the captured frame is still live (caller contract).
-        unsafe { musl::longjmp(ctx, 1) };
+        unsafe { setjmp::longjmp(ctx, 1) };
     }
-    #[cfg(not(any(windows, all(target_os = "linux", target_env = "musl"))))]
+    #[cfg(not(any(
+        windows,
+        target_os = "android",
+        all(target_os = "linux", target_env = "musl")
+    )))]
     {
         // SAFETY: ctx points to a ucontext_t previously filled by getcontext on
         // this thread; the captured frame is still live (caller contract).

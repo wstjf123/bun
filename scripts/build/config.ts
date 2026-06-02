@@ -1085,6 +1085,16 @@ export function resolveConfig(partial: PartialConfig, toolchain: Toolchain): Con
     }
   }
 
+  let strip = ld64StripSwap?.strip ?? toolchain.strip;
+  if (abi === "android" && release && !asan && !valgrind && !assertions) {
+    if (toolchain.llvmStrip === undefined) {
+      throw new BuildError("Cross-compiling release Android requires llvm-strip (GNU strip can't read Android ELF)", {
+        hint: "Install llvm-strip for the same LLVM version as clang.",
+      });
+    }
+    strip = toolchain.llvmStrip;
+  }
+
   return {
     os,
     arch,
@@ -1144,7 +1154,7 @@ export function resolveConfig(partial: PartialConfig, toolchain: Toolchain): Con
     rustLld: toolchain.rustLld,
     rustLlvmVersion: toolchain.rustLlvmVersion,
     rustSysroot: toolchain.rustSysroot,
-    strip: ld64StripSwap?.strip ?? toolchain.strip,
+    strip,
     dsymutil: toolchain.dsymutil,
     bun: toolchain.bun,
     jsRuntime: toolchain.jsRuntime,

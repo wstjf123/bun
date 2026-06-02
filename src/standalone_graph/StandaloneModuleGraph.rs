@@ -354,12 +354,20 @@ mod elf {
         if vaddr == 0 {
             return None;
         }
-        // BUN_COMPILED.size holds the virtual address of the appended data.
-        // The kernel mapped it via PT_LOAD, so we can dereference directly.
+        // BUN_COMPILED.size holds the link-time virtual address of the appended
+        // data. PIE executables, including Android's mandatory PIE binaries,
+        // are mapped at a non-zero load bias, so translate that vaddr through
+        // the loaded module containing BUN_COMPILED before dereferencing it.
         // Format at target: [u64 payload_len][payload bytes]
         // Synthesize a `*mut u8` directly so the provenance carries write
         // permission for the in-place bytecode mutation done by JSC.
-        let target = vaddr as *mut u8;
+        let load_bias = bun_sys::elf::find_loaded_module(vaddr_ptr as usize)
+            .map(|module| module.base_address)
+            .unwrap_or(0);
+        let Some(target_addr) = load_bias.checked_add(vaddr as usize) else {
+            return None;
+        };
+        let target = target_addr as *mut u8;
         // SAFETY: target points to 8-byte little-endian length prefix.
         let payload_len =
             u64::from_le_bytes(unsafe { core::ptr::read_unaligned(target.cast::<[u8; 8]>()) });
