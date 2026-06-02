@@ -161,7 +161,7 @@ static ABI_TABLE: [AbiRow; 21] = {
     /* Int16T    */ r(b"int16_t",    b"int16_t",    "(int16_t)",  Some("JSVALUE_TO_INT32("),               Some(("INT32_TO_JSVALUE((int32_t)", ")"))),
     /* Uint16T   */ r(b"uint16_t",   b"uint16_t",   "(uint16_t)", Some("JSVALUE_TO_INT32("),               Some(("INT32_TO_JSVALUE((int32_t)", ")"))),
     /* Int32T    */ r(b"int32_t",    b"int32_t",    "(int32_t)",  Some("JSVALUE_TO_INT32("),               Some(("INT32_TO_JSVALUE((int32_t)", ")"))),
-    /* Uint32T   */ r(b"uint32_t",   b"int32_t",    "(uint32_t)", Some("JSVALUE_TO_INT32("),               Some(("UINT32_TO_JSVALUE(", ")"))),
+    /* Uint32T   */ r(b"uint32_t",   b"int32_t",    "(uint32_t)", Some("JSVALUE_TO_UINT32("),              Some(("UINT32_TO_JSVALUE(", ")"))),
     /* Int64T    */ r(b"int64_t",    b"int64_t",    "(int64_t)",  Some("JSVALUE_TO_INT64("),               Some(("INT64_TO_JSVALUE_SLOW(JS_GLOBAL_OBJECT, ", ")"))),
     /* Uint64T   */ r(b"uint64_t",   b"uint64_t",   "(uint64_t)", Some("JSVALUE_TO_UINT64("),              Some(("UINT64_TO_JSVALUE_SLOW(JS_GLOBAL_OBJECT, ", ")"))),
     /* Double    */ r(b"double",     b"double",     "(double)",   Some("JSVALUE_TO_DOUBLE("),              Some(("DOUBLE_TO_JSVALUE(", ")"))),
@@ -228,7 +228,9 @@ impl ABIType {
         })
     }
 
-    /// Types that we can directly pass through as an `int64_t`
+    /// Types that we can directly pass through as an `int64_t`.
+    /// `uint32_t` can arrive as either an encoded int32 or a double, so it
+    /// needs `JSVALUE_TO_UINT32()` and an explicit C cast.
     pub fn needs_a_cast_in_c(self) -> bool {
         !matches!(
             self,
@@ -238,7 +240,6 @@ impl ABIType {
                 | ABIType::Int16T
                 | ABIType::Uint16T
                 | ABIType::Int32T
-                | ABIType::Uint32T
         )
     }
 

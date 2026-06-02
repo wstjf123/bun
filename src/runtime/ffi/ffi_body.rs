@@ -1,7 +1,7 @@
 #![allow(unexpected_cfgs)] // `feature = "tinycc"` is a Phase-C placeholder; `bun_codegen_embed` is set via RUSTFLAGS in scripts/build/rust.ts.
 
 use core::cell::Cell;
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ptr::NonNull;
 use std::io::Write as _;
 use std::sync::{Once, OnceLock};
@@ -655,6 +655,11 @@ impl CompileC {
         // we hold the only reference for the rest of this function.
         let state: &mut TCC::State = unsafe { &mut *state_ptr.as_ptr() };
 
+        #[cfg(target_os = "android")]
+        {
+            state.define_symbol(zstr!("__ANDROID__"), zstr!("1"));
+        }
+
         if let Some(compiler_rt_dir) = CompilerRT::dir() {
             if state.add_sys_include_path(compiler_rt_dir).is_err() {
                 bun_output::scoped_log!(TCC, "TinyCC failed to add sysinclude path");
@@ -734,24 +739,6 @@ impl CompileC {
 
         #[cfg(target_os = "android")]
         {
-            if dir_exists(b"/data/data/com.termux/files/usr/include") {
-                if state
-                    .add_sys_include_path(zstr!("/data/data/com.termux/files/usr/include"))
-                    .is_err()
-                {
-                    bun_output::scoped_log!(TCC, "TinyCC failed to add sysinclude path");
-                }
-            }
-
-            if dir_exists(b"/data/data/com.termux/files/usr/lib") {
-                if state
-                    .add_library_path(zstr!("/data/data/com.termux/files/usr/lib"))
-                    .is_err()
-                {
-                    bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
-                }
-            }
-
             #[cfg(target_pointer_width = "64")]
             {
                 if dir_exists(b"/system/lib64") {
@@ -2111,6 +2098,11 @@ impl Function {
         // SAFETY: state is non-null, just stored above
         let state = unsafe { self.state.unwrap().as_mut() };
 
+        #[cfg(target_os = "android")]
+        {
+            state.define_symbol(zstr!("__ANDROID__"), zstr!("1"));
+        }
+
         if let Some(env) = napi_env {
             // `env` is the live VM-owned napi env; process-lifetime.
             if state
@@ -2239,6 +2231,11 @@ impl Function {
         });
         // SAFETY: just stored above
         let state = unsafe { self.state.unwrap().as_mut() };
+
+        #[cfg(target_os = "android")]
+        {
+            state.define_symbol(zstr!("__ANDROID__"), zstr!("1"));
+        }
 
         if self.needs_napi_env() {
             if state
@@ -2681,6 +2678,8 @@ impl CompilerRtSources {
         ("stdalign.h", include_bytes!("./ffi-stdalign.h")),
         ("tgmath.h", include_bytes!("./ffi-tgmath.h")),
         ("stddef.h", include_bytes!("./ffi-stddef.h")),
+        ("stdint.h", include_bytes!("./ffi-stdint.h")),
+        ("node/node_api.h", include_bytes!("./ffi-node-api.h")),
         ("varargs.h", b"// empty"),
     ];
 }
@@ -2706,6 +2705,10 @@ impl CompilerRT {
 
         // Spec ffi.zig:2344-2350 — `inline for (decls) |d| bunCC.writeFile(d) catch {}`.
         for (name, source) in CompilerRtSources::SOURCES {
+            if let Some((dir, _)) = name.split_once('/') {
+                let dir_z = ZBox::from_bytes(dir.as_bytes());
+                let _ = bun_sys::mkdirat(bun_cc.fd(), dir_z.as_zstr(), 0o755);
+            }
             let name_z = ZBox::from_bytes(name.as_bytes());
             let _ = bun_sys::File::write_file(bun_cc.fd(), name_z.as_zstr(), source);
         }
@@ -2804,6 +2807,12 @@ impl CompilerRT {
         unsafe extern "C" {
             fn NapiHandleScope__open(env: *mut napi::NapiEnv, escapable: bool) -> *mut c_void;
             fn NapiHandleScope__close(env: *mut napi::NapiEnv, current: *mut c_void);
+            fn napi_create_string_utf8(
+                env: *mut napi::NapiEnv,
+                str: *const u8,
+                length: usize,
+                result: *mut c_void,
+            ) -> c_uint;
         }
         state
             .add_symbol(
@@ -2815,6 +2824,12 @@ impl CompilerRT {
             .add_symbol(
                 zstr!("NapiHandleScope__close"),
                 NapiHandleScope__close as *const c_void,
+            )
+            .expect("unreachable");
+        state
+            .add_symbol(
+                zstr!("napi_create_string_utf8"),
+                napi_create_string_utf8 as *const c_void,
             )
             .expect("unreachable");
 

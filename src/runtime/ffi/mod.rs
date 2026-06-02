@@ -386,6 +386,8 @@ impl CompilerRtSources {
         ("stdalign.h", include_bytes!("./ffi-stdalign.h")),
         ("tgmath.h", include_bytes!("./ffi-tgmath.h")),
         ("stddef.h", include_bytes!("./ffi-stddef.h")),
+        ("stdint.h", include_bytes!("./ffi-stdint.h")),
+        ("node/node_api.h", include_bytes!("./ffi-node-api.h")),
         ("varargs.h", b"// empty"),
     ];
 }

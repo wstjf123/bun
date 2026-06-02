@@ -24,6 +24,14 @@ unsafe fn deallocator_from_addr(addr: usize) -> jsc::c::JSTypedArrayBytesDealloc
     unsafe { core::mem::transmute::<usize, jsc::c::JSTypedArrayBytesDeallocator>(addr) }
 }
 
+#[cfg(target_os = "android")]
+unsafe extern "C" fn android_noop_deallocator(_: *mut c_void, _: *mut c_void) {
+    // Android may return heap-tagged bionic pointers. The JS-visible FFI ptr is
+    // intentionally untagged so it can round-trip as an exact number; freeing
+    // that untagged address trips bionic's tag checks. Without an explicit
+    // user finalizer, preserve access to the bytes and leave ownership alone.
+}
+
 /// Port of Zig `JSValue.createBufferWithCtx(global, slice, ctx, callback)` —
 /// unlike `JSValue::create_buffer` (which hard-codes `MarkedArrayBuffer_deallocator`),
 /// this variant passes the caller's (possibly null) deallocator through, so FFI-owned
@@ -736,10 +744,23 @@ pub(crate) fn to_buffer(
                 ));
             }
 
-            // Spec (FFIObject.zig:596): `jsc.JSValue.createBuffer(globalThis, slice)`
-            // — installs `MarkedArrayBuffer_deallocator` so the slice is `mi_free`d
-            // on GC. Matches Zig exactly (including the free-foreign-memory footgun).
-            Ok(JSValue::create_buffer(global_this, slice))
+            #[cfg(target_os = "android")]
+            {
+                Ok(create_buffer_with_ctx(
+                    global_this,
+                    slice,
+                    core::ptr::null_mut(),
+                    Some(android_noop_deallocator),
+                ))
+            }
+
+            #[cfg(not(target_os = "android"))]
+            {
+                // Spec (FFIObject.zig:596): `jsc.JSValue.createBuffer(globalThis, slice)`
+                // — installs `MarkedArrayBuffer_deallocator` so the slice is `mi_free`d
+                // on GC. Matches Zig exactly (including the free-foreign-memory footgun).
+                Ok(JSValue::create_buffer(global_this, slice))
+            }
         }
     }
 }

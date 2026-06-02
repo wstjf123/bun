@@ -39,6 +39,7 @@ typedef _Bool bool;
 #define false 0
 
 #ifndef SRC_JS_NATIVE_API_TYPES_H_
+#define SRC_JS_NATIVE_API_TYPES_H_
 typedef struct NapiEnv *napi_env;
 typedef int64_t napi_value;
 typedef enum {
@@ -89,8 +90,12 @@ BUN_FFI_IMPORT extern struct NapiEnv Bun__thisFFIModuleNapiEnv;
 #define TagValueNull             (OtherTag)
 #define NotCellMask  (int64_t)(NumberTag | OtherTag)
 
-#define MAX_INT32 2147483648
+#define MAX_INT32 2147483647
 #define MAX_INT52 9007199254740991
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+#define BUN_ANDROID_AARCH64_POINTER_MASK 0x00ffffffffffffffull
+#endif
 
 // If all bits in the mask are set, this indicates an integer number,
 // if any but not all are set this value is a double precision number.
@@ -174,6 +179,7 @@ static EncodedJSValue PTR_TO_JSVALUE(void* ptr) __attribute__((__always_inline__
 
 static void* JSVALUE_TO_PTR(EncodedJSValue val) __attribute__((__always_inline__));
 static int32_t JSVALUE_TO_INT32(EncodedJSValue val) __attribute__((__always_inline__));
+static uint32_t JSVALUE_TO_UINT32(EncodedJSValue val) __attribute__((__always_inline__));
 static float JSVALUE_TO_FLOAT(EncodedJSValue val) __attribute__((__always_inline__));
 static double JSVALUE_TO_DOUBLE(EncodedJSValue val) __attribute__((__always_inline__));
 static bool JSVALUE_TO_BOOL(EncodedJSValue val) __attribute__((__always_inline__));
@@ -244,7 +250,11 @@ static EncodedJSValue PTR_TO_JSVALUE(void* ptr) {
     return val;
   }
 
-  val.asDouble = (double)(uintptr_t)ptr;
+  uintptr_t addr = (uintptr_t)ptr;
+#ifdef BUN_ANDROID_AARCH64_POINTER_MASK
+  addr &= BUN_ANDROID_AARCH64_POINTER_MASK;
+#endif
+  val.asDouble = (double)addr;
   val.asInt64 += DoubleEncodeOffset;
   return val;
 }
@@ -258,6 +268,15 @@ static EncodedJSValue DOUBLE_TO_JSVALUE(double val) {
 
 static int32_t JSVALUE_TO_INT32(EncodedJSValue val) {
   return val.asInt64;
+}
+
+static uint32_t JSVALUE_TO_UINT32(EncodedJSValue val) {
+  if (JSVALUE_IS_INT32(val)) {
+    return (uint32_t)JSVALUE_TO_INT32(val);
+  }
+
+  val.asInt64 -= DoubleEncodeOffset;
+  return (uint32_t)val.asDouble;
 }
 
 static EncodedJSValue INT32_TO_JSVALUE(int32_t val) {
