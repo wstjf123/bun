@@ -732,6 +732,61 @@ impl CompileC {
             }
         }
 
+        #[cfg(target_os = "android")]
+        {
+            if dir_exists(b"/data/data/com.termux/files/usr/include") {
+                if state
+                    .add_sys_include_path(zstr!("/data/data/com.termux/files/usr/include"))
+                    .is_err()
+                {
+                    bun_output::scoped_log!(TCC, "TinyCC failed to add sysinclude path");
+                }
+            }
+
+            if dir_exists(b"/data/data/com.termux/files/usr/lib") {
+                if state
+                    .add_library_path(zstr!("/data/data/com.termux/files/usr/lib"))
+                    .is_err()
+                {
+                    bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
+                }
+            }
+
+            #[cfg(target_pointer_width = "64")]
+            {
+                if dir_exists(b"/system/lib64") {
+                    if state.add_library_path(zstr!("/system/lib64")).is_err() {
+                        bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
+                    }
+                }
+                if dir_exists(b"/apex/com.android.runtime/lib64/bionic") {
+                    if state
+                        .add_library_path(zstr!("/apex/com.android.runtime/lib64/bionic"))
+                        .is_err()
+                    {
+                        bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
+                    }
+                }
+            }
+
+            #[cfg(target_pointer_width = "32")]
+            {
+                if dir_exists(b"/system/lib") {
+                    if state.add_library_path(zstr!("/system/lib")).is_err() {
+                        bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
+                    }
+                }
+                if dir_exists(b"/apex/com.android.runtime/lib/bionic") {
+                    if state
+                        .add_library_path(zstr!("/apex/com.android.runtime/lib/bionic"))
+                        .is_err()
+                    {
+                        bun_output::scoped_log!(TCC, "TinyCC failed to add library path");
+                    }
+                }
+            }
+        }
+
         #[cfg(unix)]
         {
             if dir_exists(b"/usr/local/include") {

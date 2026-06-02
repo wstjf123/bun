@@ -121,7 +121,6 @@ mod TCC {
     // `bun_tcc_sys::tcc_externs!` / `cfg.tinycc` in `scripts/build/config.ts`.
     // TODO(port): move to <area>_sys
     #[cfg(not(any(
-        target_os = "android",
         target_os = "freebsd",
         all(windows, target_arch = "aarch64")
     )))]
@@ -129,7 +128,6 @@ mod TCC {
         pub(super) fn tcc_delete(s: *mut State);
     }
     #[cfg(any(
-        target_os = "android",
         target_os = "freebsd",
         all(windows, target_arch = "aarch64")
     ))]
