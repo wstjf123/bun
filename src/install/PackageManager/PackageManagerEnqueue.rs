@@ -790,6 +790,10 @@ pub fn enqueue_dependency_with_main_and_success_fn(
     };
     let mut loaded_manifest: Option<Npm::PackageManifest> = None;
 
+    if dependency.behavior.is_peer() && !is_root && this.lockfile.str(&name) == b"bun" {
+        return Ok(());
+    }
+
     match version.tag {
         dependency::version::Tag::DistTag
         | dependency::version::Tag::Folder

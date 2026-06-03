@@ -2861,7 +2861,10 @@ pub const Resolver = struct {
         // Start at the top.
         while (queue_slice.len > 0) {
             var queue_top = queue_slice[queue_slice.len - 1];
-            defer top_parent = queue_top.result;
+            var update_top_parent = true;
+            defer if (update_top_parent) {
+                top_parent = queue_top.result;
+            };
             queue_slice.len -= 1;
 
             const open_dir: FD = if (queue_top.fd.isValid())
@@ -2875,11 +2878,14 @@ pub const Resolver = struct {
                 const sentinel = path.ptr[0..queue_top.unsafe_path.len :0];
 
                 const open_req = if (comptime Environment.isPosix) open_req: {
-                    const dir_result = std.fs.openDirAbsoluteZ(
-                        sentinel,
-                        .{ .no_follow = !follow_symlinks, .iterate = true },
-                    ) catch |err| break :open_req err;
-                    break :open_req FD.fromStdDir(dir_result);
+                    var flags = bun.O.DIRECTORY | bun.O.CLOEXEC | bun.O.RDONLY;
+                    if (!follow_symlinks) flags |= bun.O.NOFOLLOW;
+
+                    if (bun.sys.open(sentinel, flags, 0).unwrap()) |result| {
+                        break :open_req result;
+                    } else |err| {
+                        break :open_req err;
+                    }
                 } else if (comptime Environment.isWindows) open_req: {
                     const dirfd_result = bun.sys.openDirAtWindowsA(bun.invalid_fd, sentinel, .{
                         .iterable = true,
@@ -2905,6 +2911,18 @@ pub const Resolver = struct {
                     // ignore them during path resolution.
                     error.ENOTDIR, error.IsDir, error.NotDir => return null,
                     else => {
+                        if (comptime Environment.isAndroid) {
+                            if (queue_slice.len > 0) {
+                                switch (@as(anyerror, err)) {
+                                    error.EACCES, error.EPERM, error.AccessDenied => {
+                                        update_top_parent = false;
+                                        continue;
+                                    },
+                                    else => {},
+                                }
+                            }
+                        }
+
                         const cached_dir_entry_result = rfs.entries.getOrPut(queue_top.unsafe_path) catch unreachable;
                         // If we don't properly cache not found, then we repeatedly attempt to open the same directories, which causes a perf trace that looks like this stupidity;
                         //

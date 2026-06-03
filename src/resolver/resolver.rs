@@ -4365,7 +4365,8 @@ impl<'a> Resolver<'a> {
         let mut _safe_path: Option<&'static [u8]> = None;
 
         // Start at the top.
-        while queue_slice_len > 0 {
+        #[cfg_attr(not(target_os = "android"), allow(unused_labels))]
+        'queue_loop: while queue_slice_len > 0 {
             // SAFETY: every slot in `0..queue_slice_len` was `.write()`-initialised above.
             let mut queue_top = unsafe { queue[queue_slice_len - 1].assume_init_ref() }.clone();
             // `unsafe_path` was set to a slice of the threadlocal
@@ -4427,6 +4428,17 @@ impl<'a> Resolver<'a> {
                     match open_req {
                         Ok(fd) => break 'open_dir fd,
                         Err(err) => {
+                            #[cfg(target_os = "android")]
+                            {
+                                if queue_slice_len > 0
+                                    && (err == bun_core::err!("EACCES")
+                                        || err == bun_core::err!("EPERM")
+                                        || err == bun_core::err!("AccessDenied"))
+                                {
+                                    continue 'queue_loop;
+                                }
+                            }
+
                             // Ignore "ENOTDIR" here so that calling "ReadDirectory" on a file behaves
                             // as if there is nothing there at all instead of causing an error due to
                             // the directory actually being a file. This is a workaround for situations

@@ -218,7 +218,7 @@ describe.concurrent("bun-install", () => {
   `,
       );
       const { stdout, stderr, exited } = spawn({
-        cmd: [bunExe(), "install"],
+        cmd: [bunExe(), "install", "--save-text-lockfile"],
         cwd: ctx.package_dir,
         stdout: "pipe",
         stdin: "pipe",
@@ -4716,6 +4716,74 @@ describe.concurrent("bun-install", () => {
         },
       });
       await access(join(ctx.package_dir, "bun.lockb"));
+    });
+  });
+
+  it("should not auto-install the bun package for a peerDependency named bun", async () => {
+    await withContext(defaultOpts, async ctx => {
+      const urls: string[] = [];
+      await writeFile(
+        join(ctx.package_dir, "bunfig.toml"),
+        `
+[install]
+cache = false
+registry = "${ctx.registry_url}"
+linker = "hoisted"
+`,
+      );
+      setContextHandler(
+        ctx,
+        dummyRegistryForContext(ctx, urls, {
+          "0.0.2": {
+            peerDependencies: {
+              bun: ">=1.0.0",
+            },
+          },
+        }),
+      );
+      await writeFile(
+        join(ctx.package_dir, "package.json"),
+        JSON.stringify({
+          name: "foo",
+          version: "0.0.1",
+          dependencies: {
+            bar: "0.0.2",
+          },
+        }),
+      );
+      const { stdout, stderr, exited } = spawn({
+        cmd: [bunExe(), "install"],
+        cwd: ctx.package_dir,
+        stdout: "pipe",
+        stdin: "pipe",
+        stderr: "pipe",
+        env,
+      });
+      const err = await stderr.text();
+      expect(err).toContain("Saved lockfile");
+      const out = await stdout.text();
+      expect(out.replace(/\s*\[[0-9\.]+m?s\]\s*$/, "").split(/\r?\n/)).toEqual([
+        expect.stringContaining("bun install v1."),
+        "",
+        "+ bar@0.0.2",
+        "",
+        "1 package installed",
+      ]);
+      expect(await exited).toBe(0);
+      expect(urls.sort()).toEqual([`${ctx.registry_url}bar`, `${ctx.registry_url}bar-0.0.2.tgz`]);
+      expect(await exists(join(ctx.package_dir, "node_modules", "bun"))).toBeFalse();
+      expect(await exists(join(ctx.package_dir, "node_modules", ".bin", "bun"))).toBeFalse();
+      await access(join(ctx.package_dir, "bun.lockb"));
+
+      const frozen = spawn({
+        cmd: [bunExe(), "install", "--frozen-lockfile"],
+        cwd: ctx.package_dir,
+        stdout: "pipe",
+        stderr: "pipe",
+        env,
+      });
+      expect(await frozen.stderr.text()).not.toContain("error:");
+      expect(await frozen.exited).toBe(0);
     });
   });
 

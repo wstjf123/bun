@@ -12,6 +12,8 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <climits>
+#include <cstdint>
 
 #if OS(LINUX)
 #include <sys/syscall.h>
@@ -62,12 +64,94 @@ static inline void closeRangeLoop(int start, int end, bool cloexec_only)
     }
 }
 
+#if OS(LINUX)
+struct linux_dirent64_bun {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+
+static inline bool parseFdName(const char* name, int& fd)
+{
+    int value = 0;
+    if (*name < '0' || *name > '9') {
+        return false;
+    }
+
+    for (const char* ptr = name; *ptr; ptr++) {
+        if (*ptr < '0' || *ptr > '9') {
+            return false;
+        }
+
+        int digit = *ptr - '0';
+        if (value > (INT_MAX - digit) / 10) {
+            return false;
+        }
+
+        value = value * 10 + digit;
+    }
+
+    fd = value;
+    return true;
+}
+
+static inline bool closeRangeProcFS(int start, int end, bool cloexec_only)
+{
+    int dirfd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd < 0) {
+        return false;
+    }
+
+    alignas(8) char buffer[4096];
+    for (;;) {
+        int nread = static_cast<int>(syscall(__NR_getdents64, dirfd, buffer, sizeof(buffer)));
+        if (nread < 0) {
+            int saved_errno = errno;
+            close(dirfd);
+            errno = saved_errno;
+            return false;
+        }
+
+        if (nread == 0) {
+            break;
+        }
+
+        for (int offset = 0; offset < nread;) {
+            auto* entry = reinterpret_cast<linux_dirent64_bun*>(buffer + offset);
+            offset += entry->d_reclen;
+
+            int fd = -1;
+            if (!parseFdName(entry->d_name, fd) || fd == dirfd || fd < start || fd > end) {
+                continue;
+            }
+
+            if (cloexec_only) {
+                int current_flags = fcntl(fd, F_GETFD);
+                if (current_flags >= 0) {
+                    fcntl(fd, F_SETFD, current_flags | FD_CLOEXEC);
+                }
+            } else {
+                close(fd);
+            }
+        }
+    }
+
+    close(dirfd);
+    return true;
+}
+#endif
+
 // Platform-specific close range implementation
 static inline void closeRangeOrLoop(int start, int end, bool cloexec_only)
 {
 #if OS(LINUX)
     unsigned int flags = cloexec_only ? CLOSE_RANGE_CLOEXEC : 0;
     if (bun_close_range(start, end, flags) == 0) {
+        return;
+    }
+    if (closeRangeProcFS(start, end, cloexec_only)) {
         return;
     }
     // Fallback for older kernels or when close_range fails

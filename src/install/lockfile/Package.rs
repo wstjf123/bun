@@ -869,7 +869,8 @@ impl Package<u64> {
                     if is_peer {
                         behavior.set(
                             Behavior::OPTIONAL,
-                            (i as u32) < package_version.non_optional_peer_dependencies_start,
+                            (i as u32) < package_version.non_optional_peer_dependencies_start
+                                || name.slice(string_builder.string_bytes.as_slice()) == b"bun",
                         );
                     }
                     if package_version_ptr.all_dependencies_bundled() {
@@ -2953,9 +2954,10 @@ impl Package<u64> {
                     )? {
                         let mut dep = dep_;
                         if group.behavior.is_peer()
-                            && optional_peer_dependencies.swap_remove(&external_name.hash)
+                            && (optional_peer_dependencies.swap_remove(&external_name.hash)
+                                || dep.name.slice(string_builder.string_bytes.as_slice()) == b"bun")
                         {
-                            dep.behavior = dep.behavior.add(Behavior::OPTIONAL);
+                            dep.behavior.insert(Behavior::OPTIONAL);
                         }
 
                         // `parse_dependency` was called with `Tag::Workspace`,
@@ -3009,8 +3011,10 @@ impl Package<u64> {
                                     // names that appear *only* in
                                     // `peerDependenciesMeta`.
                                     if group.behavior.is_peer()
-                                        && optional_peer_dependencies
+                                        && (optional_peer_dependencies
                                             .swap_remove(&external_name.hash)
+                                            || dep.name.slice(string_builder.string_bytes.as_slice())
+                                                == b"bun")
                                     {
                                         dep.behavior.insert(Behavior::OPTIONAL);
                                     }

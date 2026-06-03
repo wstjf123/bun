@@ -61,6 +61,8 @@
 
 #include "AsyncContextFrame.h"
 #include "ErrorCode.h"
+#include <climits>
+#include <cstdint>
 
 #include "napi_handle_scope.h"
 #include "napi_external.h"
@@ -74,6 +76,9 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 #include <sys/types.h>
+#if OS(LINUX)
+#include <sys/syscall.h>
+#endif
 #include <pwd.h>
 #include <grp.h>
 #include <fcntl.h>
@@ -1620,6 +1625,81 @@ JSC_DEFINE_HOST_FUNCTION(Process_functionAbort, (JSGlobalObject * globalObject, 
 extern "C" ssize_t bun_close_range(unsigned int start, unsigned int end, unsigned int flags);
 #endif
 
+#if OS(LINUX)
+struct linux_dirent64_bun_process {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+
+static bool parseFdName(const char* name, int& fd)
+{
+    int value = 0;
+    if (*name < '0' || *name > '9') {
+        return false;
+    }
+
+    for (const char* ptr = name; *ptr; ptr++) {
+        if (*ptr < '0' || *ptr > '9') {
+            return false;
+        }
+
+        int digit = *ptr - '0';
+        if (value > (INT_MAX - digit) / 10) {
+            return false;
+        }
+
+        value = value * 10 + digit;
+    }
+
+    fd = value;
+    return true;
+}
+
+static bool markOpenFdsCloseOnExecFromProcFS(int start, int end)
+{
+    int dirfd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd < 0) {
+        return false;
+    }
+
+    alignas(8) char buffer[4096];
+    for (;;) {
+        int nread = static_cast<int>(syscall(__NR_getdents64, dirfd, buffer, sizeof(buffer)));
+        if (nread < 0) {
+            int savedErrno = errno;
+            close(dirfd);
+            errno = savedErrno;
+            return false;
+        }
+
+        if (nread == 0) {
+            break;
+        }
+
+        for (int offset = 0; offset < nread;) {
+            auto* entry = reinterpret_cast<linux_dirent64_bun_process*>(buffer + offset);
+            offset += entry->d_reclen;
+
+            int fd = -1;
+            if (!parseFdName(entry->d_name, fd) || fd == dirfd || fd < start || fd > end) {
+                continue;
+            }
+
+            int flags = fcntl(fd, F_GETFD);
+            if (flags >= 0) {
+                fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+            }
+        }
+    }
+
+    close(dirfd);
+    return true;
+}
+#endif
+
 static int persistStandardStream(int fd)
 {
     int flags = fcntl(fd, F_GETFD, 0);
@@ -1798,11 +1878,16 @@ JSC_DEFINE_HOST_FUNCTION(Process_functionExecve, (JSGlobalObject * lexicalGlobal
     if (bun_close_range(3, ~0U, /* CLOSE_RANGE_CLOEXEC */ (1U << 2)) != 0)
 #endif
     {
-        int maxfd = static_cast<int>(sysconf(_SC_OPEN_MAX));
-        if (maxfd < 0 || maxfd > 65536) maxfd = 65536;
-        for (int fd = 3; fd < maxfd; fd++) {
-            int flags = fcntl(fd, F_GETFD);
-            if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+#if OS(LINUX)
+        if (!markOpenFdsCloseOnExecFromProcFS(3, INT_MAX))
+#endif
+        {
+            int maxfd = static_cast<int>(sysconf(_SC_OPEN_MAX));
+            if (maxfd < 0 || maxfd > 65536) maxfd = 65536;
+            for (int fd = 3; fd < maxfd; fd++) {
+                int flags = fcntl(fd, F_GETFD);
+                if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+            }
         }
     }
 

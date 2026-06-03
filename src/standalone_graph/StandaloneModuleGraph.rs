@@ -361,9 +361,7 @@ mod elf {
         // Format at target: [u64 payload_len][payload bytes]
         // Synthesize a `*mut u8` directly so the provenance carries write
         // permission for the in-place bytecode mutation done by JSC.
-        let load_bias = bun_sys::elf::find_loaded_module(vaddr_ptr as usize)
-            .map(|module| module.base_address)
-            .unwrap_or(0);
+        let load_bias = bun_sys::elf::find_loaded_module(vaddr_ptr as usize)?.base_address;
         let Some(target_addr) = load_bias.checked_add(vaddr as usize) else {
             return None;
         };

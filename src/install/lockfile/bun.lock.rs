@@ -1123,11 +1123,13 @@ impl Stringifier {
 
                 if dep.behavior.contains(Behavior::PEER)
                     && !dep.behavior.contains(Behavior::OPTIONAL)
-                    && pkg_map.map.len() > 0
                 {
-                    if pkg_map
-                        .find_resolution(relative_path, dep, buf, path_buf)
-                        .is_err()
+                    if dep.name.slice(buf) == b"bun" {
+                        optional_peers_buf.push(dep.name);
+                    } else if pkg_map.map.len() > 0
+                        && pkg_map
+                            .find_resolution(relative_path, dep, buf, path_buf)
+                            .is_err()
                     {
                         optional_peers_buf.push(dep.name);
                     }
@@ -1368,11 +1370,14 @@ impl Stringifier {
 
                 if dep.behavior.contains(Behavior::PEER)
                     && !dep.behavior.contains(Behavior::OPTIONAL)
-                    && pkg_map.map.len() > 0
                 {
-                    if let Err(err) = pkg_map.find_resolution(relative_path, dep, buf, path_buf) {
-                        if err == ResolveError::Unresolvable {
-                            optional_peers_buf.push(dep.name);
+                    if dep.name.slice(buf) == b"bun" {
+                        optional_peers_buf.push(dep.name);
+                    } else if pkg_map.map.len() > 0 {
+                        if let Err(err) = pkg_map.find_resolution(relative_path, dep, buf, path_buf) {
+                            if err == ResolveError::Unresolvable {
+                                optional_peers_buf.push(dep.name);
+                            }
                         }
                     }
                 }
